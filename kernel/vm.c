@@ -5,7 +5,8 @@
 #include "riscv.h"
 #include "defs.h"
 #include "fs.h"
-
+#include "spinlock.h"
+#include "proc.h"
 /*
  * the kernel's page table.
  */
@@ -71,16 +72,18 @@ kvminithart()
 pte_t *
 walk(pagetable_t pagetable, uint64 va, int alloc)
 {
-  if(va >= MAXVA)
+  if(va >= MAXVA) {
     panic("walk");
+  }
 
   for(int level = 2; level > 0; level--) {
     pte_t *pte = &pagetable[PX(level, va)];
     if(*pte & PTE_V) {
       pagetable = (pagetable_t)PTE2PA(*pte);
     } else {
-      if(!alloc || (pagetable = (pde_t*)kalloc()) == 0)
+      if(!alloc || (pagetable = (pde_t*)kalloc()) == 0) {
         return 0;
+      }
       memset(pagetable, 0, PGSIZE);
       *pte = PA2PTE(pagetable) | PTE_V;
     }
@@ -96,17 +99,39 @@ walkaddr(pagetable_t pagetable, uint64 va)
 {
   pte_t *pte;
   uint64 pa;
+  struct proc *p = myproc();
 
-  if(va >= MAXVA)
+  if(va >= MAXVA) {
     return 0;
-
+  }
   pte = walk(pagetable, va, 0);
-  if(pte == 0)
-    return 0;
-  if((*pte & PTE_V) == 0)
-    return 0;
-  if((*pte & PTE_U) == 0)
-    return 0;
+  //if(pte == 0)
+  //  return 0;
+  //if((*pte & PTE_V) == 0)
+  //  return 0;
+  //if((*pte & PTE_U) == 0)
+  //  return 0;
+
+  if(pte == 0 || (*pte & PTE_V) == 0) {
+    if(PGROUNDDOWN(va) >= p->sz || va < p->trapframe->sp) {
+      return 0;
+    }
+    char *mem = kalloc();
+    if((uint64)mem != 0) {
+      memset((void*)mem, 0, PGSIZE);
+      if(mappages(pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)mem, PTE_R|PTE_W|PTE_X|PTE_U) != 0) {
+        kfree((void*)mem);
+        return 0;
+      } 
+    } else {
+      return (uint64)mem;
+    }
+  }
+
+  if ((*pte & PTE_U) == 0) {
+     return 0;
+  }
+  
   pa = PTE2PA(*pte);
   return pa;
 }
@@ -150,7 +175,6 @@ mappages(pagetable_t pagetable, uint64 va, uint64 size, uint64 pa, int perm)
 {
   uint64 a, last;
   pte_t *pte;
-
   a = PGROUNDDOWN(va);
   last = PGROUNDDOWN(va + size - 1);
   for(;;){
@@ -178,14 +202,18 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
 
   if((va % PGSIZE) != 0)
     panic("uvmunmap: not aligned");
-
   for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
-    if((pte = walk(pagetable, a, 0)) == 0)
-      panic("uvmunmap: walk");
-    if((*pte & PTE_V) == 0)
-      panic("uvmunmap: not mapped");
-    if(PTE_FLAGS(*pte) == PTE_V)
+    if((pte = walk(pagetable, a, 0)) == 0) {
+      //panic("uvmunmap: walk");
+      continue;
+    }
+    if((*pte & PTE_V) == 0) {
+      // panic("uvmunmap: not mapped");
+      continue;
+    } 
+    if(PTE_FLAGS(*pte) == PTE_V) {
       panic("uvmunmap: not a leaf");
+    }
     if(do_free){
       uint64 pa = PTE2PA(*pte);
       kfree((void*)pa);
@@ -314,10 +342,13 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
-    if((pte = walk(old, i, 0)) == 0)
-      panic("uvmcopy: pte should exist");
-    if((*pte & PTE_V) == 0)
-      panic("uvmcopy: page not present");
+    if((pte = walk(old, i, 0)) == 0) {
+      continue;
+      //panic("uvmcopy: pte should exist");
+    } else if((*pte & PTE_V) == 0) {
+      continue;
+      //panic("uvmcopy: page not present");
+    }
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
     if((mem = kalloc()) == 0)
@@ -341,7 +372,7 @@ void
 uvmclear(pagetable_t pagetable, uint64 va)
 {
   pte_t *pte;
-  
+
   pte = walk(pagetable, va, 0);
   if(pte == 0)
     panic("uvmclear");
@@ -439,4 +470,28 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   } else {
     return -1;
   }
+}
+
+/*
+*/
+int
+pagefault(struct proc *p, uint64 sval) {
+    char *mem = 0;
+    
+    if(sval >= MAXVA || sval >= p->sz || sval < p->trapframe->sp){
+      return -1;
+    } else {
+      mem = kalloc();
+      if(mem != 0){
+        memset((void*)mem, 0, PGSIZE);
+        sval = PGROUNDDOWN(sval);
+        if (mappages(p->pagetable, sval, PGSIZE, (uint64)mem, PTE_W|PTE_R|PTE_X|PTE_U) != 0) {
+          kfree((void*)mem);
+          return -1;
+        }
+      } else {
+        return -1;
+      }
+    }
+    return 0;
 }
