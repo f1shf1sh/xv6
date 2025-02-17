@@ -60,6 +60,8 @@ void            ramdiskintr(void);
 void            ramdiskrw(struct buf*);
 
 // kalloc.c
+int             kmem_increasecit(uint64);
+int             kmem_decreasecit(uint64);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
@@ -154,6 +156,7 @@ void            uartputc_sync(int);
 int             uartgetc(void);
 
 // vm.c
+int             pagefault(pagetable_t, uint64);
 void            kvminit(void);
 void            kvminithart(void);
 uint64          kvmpa(uint64);

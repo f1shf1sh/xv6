@@ -352,3 +352,8 @@ sfence_vma()
 
 typedef uint64 pte_t;
 typedef uint64 *pagetable_t; // 512 PTEs
+
+// cow lab
+#define PTE_COW (1L << 8)
+#define MAXPAGE ((PHYSTOP-KERNBASE) / PGSIZE)
+#define PA2INDEX(pa) (((uint64)pa-KERNBASE)/PGSIZE)
