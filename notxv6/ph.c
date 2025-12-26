@@ -12,8 +12,10 @@ struct entry {
   int key;
   int value;
   struct entry *next;
+  pthread_mutex_t lock;
 };
 struct entry *table[NBUCKET];
+pthread_mutex_t bucket_lock[NBUCKET];
 int keys[NKEYS];
 int nthread = 1;
 
@@ -32,6 +34,7 @@ insert(int key, int value, struct entry **p, struct entry *n)
   e->key = key;
   e->value = value;
   e->next = n;
+  pthread_mutex_init(&e->lock, NULL);
   *p = e;
 }
 
@@ -39,12 +42,13 @@ static
 void put(int key, int value)
 {
   int i = key % NBUCKET;
-
+  pthread_mutex_lock(&bucket_lock[i]);
   // is the key already present?
   struct entry *e = 0;
   for (e = table[i]; e != 0; e = e->next) {
-    if (e->key == key)
+    if (e->key == key){
       break;
+    }
   }
   if(e){
     // update the existing key.
@@ -53,6 +57,7 @@ void put(int key, int value)
     // the new is new.
     insert(key, value, &table[i], table[i]);
   }
+  pthread_mutex_unlock(&bucket_lock[i]);
 }
 
 static struct entry*
@@ -63,7 +68,9 @@ get(int key)
 
   struct entry *e = 0;
   for (e = table[i]; e != 0; e = e->next) {
-    if (e->key == key) break;
+    if (e->key == key) {
+      break;
+    }
   }
 
   return e;
@@ -108,6 +115,10 @@ main(int argc, char *argv[])
     exit(-1);
   }
   nthread = atoi(argv[1]);
+  // init table lock
+  for (int i = 0; i < NBUCKET; i++)
+    pthread_mutex_init(&bucket_lock[i], NULL);
+
   tha = malloc(sizeof(pthread_t) * nthread);
   srandom(0);
   assert(NKEYS % nthread == 0);
@@ -144,4 +155,8 @@ main(int argc, char *argv[])
 
   printf("%d gets, %.3f seconds, %.0f gets/second\n",
          NKEYS*nthread, t1 - t0, (NKEYS*nthread) / (t1 - t0));
+  
+  // destory table lock
+  for (int i = 0; i < NBUCKET; i++)
+    pthread_mutex_destroy(&bucket_lock[i]);
 }
