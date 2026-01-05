@@ -401,6 +401,30 @@ bmap(struct inode *ip, uint bn)
     return addr;
   }
 
+  bn -= NINDIRECT;
+  if (bn < NBINDIRECT) {
+    uint base = bn / NINDIRECT;
+    uint offset = bn % NINDIRECT;
+    if ((addr = ip->addrs[NDIRECT+1]) == 0)
+      ip->addrs[NDIRECT+1] = addr = balloc(ip->dev);
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    if ((addr = a[base]) == 0) {
+      a[base] = addr = balloc(ip->dev);
+      log_write(bp);
+    }
+    brelse(bp);
+
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    if ((addr = a[offset]) == 0){
+      a[offset] = addr = balloc(ip->dev);
+      log_write(bp);
+    }
+    brelse(bp);
+    return addr;
+  }
+
   panic("bmap: out of range");
 }
 
@@ -432,6 +456,28 @@ itrunc(struct inode *ip)
     ip->addrs[NDIRECT] = 0;
   }
 
+  if (ip->addrs[NDIRECT+1]) {
+    bp = bread(ip->dev, ip->addrs[NDIRECT+1]);
+    a = (uint*)bp->data;
+    for (int out = 0; out < NINDIRECT; out++) {
+      if (a[out]) {
+        struct buf *temp = bread(ip->dev, a[out]); 
+        uint *b = (uint*)temp->data; 
+        for (int in = 0; in < NINDIRECT; in++) {
+          if (b[in]) {
+            bfree(ip->dev, b[in]);
+            b[in] = 0;
+          }
+        }
+        brelse(temp);
+        bfree(ip->dev, a[out]);
+        a[out] = 0;
+      }
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT+1]);
+    ip->addrs[NDIRECT+1] = 0;
+  }
   ip->size = 0;
   iupdate(ip);
 }
