@@ -67,6 +67,14 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if (r_scause() == 0xd) {
+    uint64 va = r_stval();
+    if (va >= MAXVA || va > p->sz)
+      p->killed = 1;
+    else {
+      if (pagefault(p, va) == -1)
+        p->killed = 1;
+    }
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());

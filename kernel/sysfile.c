@@ -487,10 +487,92 @@ sys_pipe(void)
 
 uint64
 sys_mmap(void) {
-  return 0;
+  int addr, length;
+  int prot, flags;
+  int fd, offset;
+  struct proc *p = myproc();
+  struct vma *vma = 0; 
+  uint64 ret;
+
+  if ( argint(0, &addr) < 0 || argint(1, &length) < 0 || \
+       argint(2, &prot) < 0 || argint(3, &flags) < 0 || \
+       argint(4, &fd) < 0 || argint(5, &offset) < 0 ) 
+    return -1;
+
+  ret = p->sz;  
+  for (int i = 0; i < MAXVMA; i++) {
+    vma = &p->vmatable[i];
+    if (!vma->used) {
+      break;
+    }
+  }
+  if (vma == 0)
+    return -1;
+  
+  // should be able to map file opened read-only with private writable
+  // mapping
+  if (vma->prot & PROT_WRITE) {
+      if (vma->f) {
+        if (!vma->f->writable)
+          return -1;
+    }
+  }
+  if (addr == 0)
+    vma->start = p->sz;
+  else 
+    vma->start = addr;
+  vma->end = p->sz + length;
+  vma->flags = flags;
+  vma->prot = prot;
+  vma->offset = offset;
+  vma->f = p->ofile[fd];
+  filedup(vma->f);
+  vma->used = 1;
+  p->sz += length;
+
+  return ret;
 }
 
 uint64
 sys_munmap(void) {
+  int addr, length;
+  struct vma *vma = 0;
+  struct proc *p = myproc();
+
+  if (argint(0, &addr) < 0 || argint(1, &length) < 0) 
+    return -1;
+  
+  for (int i = 0; i < MAXVMA; i++) {
+    vma = &p->vmatable[i];
+    if (vma->start == addr && vma->used)
+      break;
+  }
+  
+  if (vma == 0)
+    return -1;
+
+  if (vma->prot & PROT_WRITE && vma->flags & MAP_SHARED) {
+    uint64 va;
+    for (va = vma->start; va < vma->end; va += PGSIZE) {
+      uint64 pa = walkaddr(p->pagetable, va);
+      if (pa) {
+        begin_op();
+        ilock(vma->f->ip);
+        writei(vma->f->ip, 0, pa, vma->offset + (va - vma->start), PGSIZE);
+        iunlock(vma->f->ip);
+        end_op();
+      }
+    }
+  }
+
+  uvmunmap(p->pagetable, addr, length/PGSIZE, 1);
+
+  if (addr == vma->start && length == (vma->end - vma->start)) {
+    fileclose(vma->f);
+    vma->used = 0;
+  } else if (addr == vma->start) {
+    vma->start += length;
+    vma->offset += length;
+  }
   return 0;
 }

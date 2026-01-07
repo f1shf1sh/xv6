@@ -4,7 +4,12 @@
 #include "elf.h"
 #include "riscv.h"
 #include "defs.h"
+#include "spinlock.h"
+#include "proc.h"
+#include "fcntl.h"
 #include "fs.h"
+#include "sleeplock.h"
+#include "file.h"
 
 /*
  * the kernel's page table.
@@ -172,7 +177,8 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
     if((pte = walk(pagetable, a, 0)) == 0)
       panic("uvmunmap: walk");
     if((*pte & PTE_V) == 0)
-      panic("uvmunmap: not mapped");
+      // panic("uvmunmap: not mapped");
+      continue;
     if(PTE_FLAGS(*pte) == PTE_V)
       panic("uvmunmap: not a leaf");
     if(do_free){
@@ -304,9 +310,11 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
-      panic("uvmcopy: pte should exist");
+      // panic("uvmcopy: pte should exist");
+      continue;
     if((*pte & PTE_V) == 0)
-      panic("uvmcopy: page not present");
+      // panic("uvmcopy: page not present");
+      continue;
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
     if((mem = kalloc()) == 0)
@@ -428,4 +436,53 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   } else {
     return -1;
   }
+}
+
+int pagefault(struct proc *p, uint64 va) {
+  uint prot = PTE_U;
+  char *mem;
+
+  struct vma *vma = 0; 
+  for (int i = 0; i < MAXVMA; i++) {
+    if ( (p->vmatable[i].start <= va && p->vmatable[i].end > va) && p->vmatable[i].used == 1) {
+      vma = &p->vmatable[i];
+      break;
+    }
+  }
+
+  if (vma == 0) 
+    return -1;
+  
+  if (vma->prot & PROT_READ) 
+    prot |= PTE_R;
+  if (vma->prot & PROT_WRITE) 
+    prot |= PTE_W;
+  if (vma->prot & PROT_EXEC)
+    prot |= PTE_X;
+  prot |= PTE_V;
+
+  mem = kalloc();
+  if (mem == 0) 
+    return -1;
+  else 
+    memset((void*)mem, 0, PGSIZE);
+  
+  if (vma->f) {
+    // Read data from inode.
+    // Caller must hold ip->lock.
+    // If user_dst==1, then dst is a user virtual address;
+    // otherwise, dst is a kernel address.
+    // readi(vma->f->ip, 0, (uint64)mem, 0, PGSIZE);
+    uint64 fileoff = vma->offset + (PGROUNDDOWN(va) - vma->start);
+    ilock(vma->f->ip);
+    readi(vma->f->ip, 0, (uint64)mem, fileoff, PGSIZE);
+    iunlock(vma->f->ip);
+
+  }
+  if(mappages(p->pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)mem, prot) != 0) {
+    kfree(mem);
+    return -1;
+  }
+  
+  return 0;
 }

@@ -80,6 +80,19 @@ struct trapframe {
   /* 280 */ uint64 t6;
 };
 
+// trace mmap
+//
+struct vma {
+  uint  start;
+  uint  end;
+  uint length;
+  struct file *f;
+  uint  offset;
+  short  prot;
+  short  flags;
+  uint  used;
+};
+
 enum procstate { UNUSED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
 // Per-process state
@@ -102,5 +115,6 @@ struct proc {
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
+  struct vma vmatable[MAXVMA];         // vm mapping table
   char name[16];               // Process name (debugging)
 };

@@ -5,6 +5,10 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "fs.h"
+#include "sleeplock.h"
+#include "fcntl.h"
+#include "file.h"
 
 struct cpu cpus[NCPU];
 
@@ -302,6 +306,11 @@ fork(void)
 
   np->state = RUNNABLE;
 
+  for (int i = 0; i < MAXVMA; i++) {
+    if (p->vmatable[i].used) {
+      np->vmatable[i] = p->vmatable[i];
+    }
+  }
   release(&np->lock);
 
   return pid;
@@ -351,6 +360,28 @@ exit(int status)
       fileclose(f);
       p->ofile[fd] = 0;
     }
+  }
+
+  // free mmap memory
+  for (int i = 0; i < MAXVMA; i++) {
+    struct vma *vma = &p->vmatable[i];
+    if (!vma->used)
+      continue;
+    if ((vma->prot & PROT_WRITE) && (vma->flags & MAP_SHARED) && vma->f) {
+      uint64 va;
+      for (va = vma->start; va < vma->end; va += PGSIZE) {
+        uint64 pa = walkaddr(p->pagetable, va);
+        begin_op();
+        ilock(vma->f->ip);
+        writei(vma->f->ip, 0, pa, vma->offset+(va - vma->start), PGSIZE);
+        iunlock(vma->f->ip);
+        end_op();
+      }
+      fileclose(vma->f);
+      vma->f = 0;
+    }
+    uvmunmap(p->pagetable, vma->start, vma->length, 1);
+    vma->used = 0;
   }
 
   begin_op();
