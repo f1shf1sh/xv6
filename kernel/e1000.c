@@ -102,7 +102,28 @@ e1000_transmit(struct mbuf *m)
   // the TX descriptor ring so that the e1000 sends it. Stash
   // a pointer so that it can be freed after sending.
   //
-  
+
+  int tx_ring_idx = regs[E1000_TDT];
+
+  if ((tx_ring[tx_ring_idx].status & E1000_TXD_STAT_DD) == 0)
+    // panic("e1000_transmit: E1000_RXD_STAT_DD");
+    return -1;  
+  if (tx_mbufs[tx_ring_idx])
+    mbuffree(tx_mbufs[tx_ring_idx]);
+     
+  // DMA mapping
+  // the m->head is NIC phy address
+  // if in real linux os, phy need function dma_signal_map() 
+  // map the phy address to system virtual address
+  // but in xv6 the phy address equal system virtual address 
+  tx_ring[tx_ring_idx].addr = (uint64)m->head;
+
+  tx_ring[tx_ring_idx].length = m->len;
+  tx_ring[tx_ring_idx].cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_RS;
+
+  tx_mbufs[tx_ring_idx] = m;
+  regs[E1000_TDT] = (tx_ring_idx + 1) % TX_RING_SIZE;
+
   return 0;
 }
 
@@ -115,6 +136,26 @@ e1000_recv(void)
   // Check for packets that have arrived from the e1000
   // Create and deliver an mbuf for each packet (using net_rx()).
   //
+
+  for (;;) {
+    uint64 rx_ring_idx = (regs[E1000_RDT] + 1) % RX_RING_SIZE;
+    if ((rx_ring[rx_ring_idx].status & E1000_RXD_STAT_DD) == 0)
+      break;
+
+    struct mbuf *m = rx_mbufs[rx_ring_idx];
+    m->len = rx_ring[rx_ring_idx].length;
+
+    net_rx(m);
+
+    struct mbuf *newm = mbufalloc(0);
+    if (!newm)
+      panic("e1000_recv: mbufalloc");
+      
+    rx_mbufs[rx_ring_idx] = newm;
+    rx_ring[rx_ring_idx].addr = (uint64)newm->head;
+    rx_ring[rx_ring_idx].status = 0;
+    regs[E1000_RDT] = rx_ring_idx;
+  }
 }
 
 void
